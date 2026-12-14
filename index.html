@@ -1,0 +1,2299 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>リアルタイム早押しクイズ（最大50人・WSS版）</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <style>
+    /* =========================================
+       基本リセット＆ダークテーマ変数
+       ========================================= */
+    :root {
+      --bg-top: #111c3d;
+      --bg-bottom: #070b18;
+      --surface: #121a2f;
+      --surface-2: #1c2744;
+      --border: #2a395c;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --accent-gold: #fbbf24;
+      --accent-green: #10b981;
+      --accent-red: #f43f5e;
+      --accent-sky: #38bdf8;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Meiryo", sans-serif;
+      background: radial-gradient(circle at top, var(--bg-top) 0%, var(--bg-bottom) 75%);
+      color: var(--text-main);
+      touch-action: manipulation;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .hidden { display: none !important; }
+
+    /* =========================================
+       共通レイアウト・ヘッダー
+       ========================================= */
+    .screen {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+    }
+
+    .header {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      background: rgba(7, 11, 24, 0.88);
+      border-bottom: 1px solid var(--border);
+      z-index: 20;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .brand-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #f43f5e, #f59e0b);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      font-weight: 900;
+      flex-shrink: 0;
+      box-shadow: 0 2px 10px rgba(244, 63, 94, 0.35);
+    }
+
+    .brand-text { min-width: 0; }
+
+    .brand-title {
+      font-size: 14px;
+      font-weight: 900;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .brand-sub {
+      font-size: 10px;
+      color: var(--text-muted);
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .conn-dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #64748b;
+    }
+    .conn-dot.is-online { background: var(--accent-green); box-shadow: 0 0 6px var(--accent-green); }
+    .conn-dot.is-error { background: var(--accent-red); }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text-main);
+      font-size: 12px;
+      font-weight: 800;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: transform 0.08s ease;
+    }
+
+    .icon-btn:active { transform: scale(0.94); }
+    .icon-btn.accent-sky { border-color: rgba(56, 189, 248, 0.5); color: var(--accent-sky); }
+    .icon-btn.accent-gold { border-color: rgba(251, 191, 36, 0.5); color: var(--accent-gold); }
+    .icon-btn.accent-red { border-color: rgba(244, 63, 94, 0.5); color: #fda4af; }
+    .icon-btn.is-muted { color: #64748b; border-color: #1e293b; }
+
+    /* =========================================
+       1. ロビー画面
+       ========================================= */
+    .lobby-body {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 16px;
+      gap: 16px;
+    }
+
+    .lobby-hero {
+      text-align: center;
+      margin-bottom: 4px;
+    }
+
+    .lobby-hero h1 {
+      font-size: clamp(22px, 6vw, 30px);
+      font-weight: 900;
+      background: linear-gradient(135deg, #ffffff 30%, #fbbf24 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 6px;
+    }
+
+    .lobby-hero p {
+      font-size: 13px;
+      color: var(--text-muted);
+      font-weight: 700;
+    }
+
+    .lobby-cards {
+      width: 100%;
+      max-width: 440px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .lobby-card {
+      background: rgba(18, 26, 47, 0.92);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 18px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+    }
+
+    .lobby-card-title {
+      font-size: 15px;
+      font-weight: 900;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .lobby-card-desc {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 14px;
+      line-height: 1.45;
+    }
+
+    .input-group {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .text-input, .bulk-textarea {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: #090e1d;
+      color: var(--text-main);
+      font-size: 15px;
+      font-weight: 800;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    .text-input:focus, .bulk-textarea:focus {
+      outline: 2px solid var(--accent-sky);
+      border-color: transparent;
+    }
+
+    .code-input {
+      text-align: center;
+      letter-spacing: 0.28em;
+      font-size: 20px;
+    }
+
+    .cta-btn {
+      width: 100%;
+      padding: 14px;
+      border-radius: 14px;
+      border: none;
+      font-size: 15px;
+      font-weight: 900;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      box-shadow: 0 4px 0 rgba(0, 0, 0, 0.35);
+      transition: transform 0.08s ease;
+    }
+
+    .cta-btn:active:not(:disabled) {
+      transform: translateY(2px) scale(0.98);
+    }
+
+    .cta-btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .cta-host {
+      background: linear-gradient(135deg, #fbbf24, #d97706);
+      color: #0f172a;
+    }
+
+    .cta-player {
+      background: linear-gradient(135deg, #38bdf8, #0284c7);
+      color: #070b18;
+    }
+
+    .p2p-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.45);
+      color: #34d399;
+      font-size: 11px;
+      font-weight: 800;
+      margin-bottom: 8px;
+    }
+
+    .conn-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 800;
+      background: rgba(15, 23, 42, 0.8);
+      border: 1px solid var(--border);
+    }
+
+    /* =========================================
+       2. 司会者（ホスト）画面
+       ========================================= */
+    .host-banner {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 12px;
+      background: rgba(18, 26, 47, 0.9);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .banner-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .round-badge {
+      padding: 4px 9px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 900;
+      color: var(--accent-gold);
+      white-space: nowrap;
+    }
+
+    .banner-status {
+      font-size: 14px;
+      font-weight: 900;
+      color: var(--accent-green);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .banner-queue {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      max-width: 50%;
+    }
+
+    .queue-chip {
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 11px;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+
+    .queue-chip.is-first {
+      background: rgba(251, 191, 36, 0.2);
+      border-color: var(--accent-gold);
+      color: var(--accent-gold);
+    }
+
+    /* 50人対応グリッドエリア */
+    .grid-area {
+      flex: 1 1 auto;
+      min-height: 0;
+      padding: 8px;
+      display: grid;
+      gap: 6px;
+      align-content: stretch;
+      justify-content: stretch;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .empty-waiting {
+      grid-column: 1 / -1;
+      grid-row: 1 / -1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      gap: 12px;
+      background: rgba(18, 26, 47, 0.55);
+      border: 2px dashed var(--border);
+      border-radius: 20px;
+    }
+
+    .empty-code {
+      font-size: clamp(36px, 10vw, 56px);
+      font-weight: 900;
+      letter-spacing: 0.2em;
+      color: var(--accent-gold);
+      text-shadow: 0 0 24px rgba(251, 191, 36, 0.35);
+    }
+
+    /* 立体カラフルボタン（ホストグリッド用） */
+    .buzz-cell {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 4px 4px;
+      border-radius: 12px;
+      border: 2px solid rgba(255, 255, 255, 0.22);
+      color: #ffffff;
+      cursor: pointer;
+      touch-action: manipulation;
+      overflow: hidden;
+      box-shadow:
+        0 4px 0 rgba(0, 0, 0, 0.45),
+        inset 0 2px 4px rgba(255, 255, 255, 0.28);
+      transition: transform 0.08s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+    }
+
+    .buzz-cell:active:not(:disabled) {
+      transform: translateY(2px) scale(0.97);
+    }
+
+    .buzz-cell.color-0 { background: linear-gradient(160deg, #ef4444 0%, #b91c1c 100%); }
+    .buzz-cell.color-1 { background: linear-gradient(160deg, #f59e0b 0%, #b45309 100%); }
+    .buzz-cell.color-2 { background: linear-gradient(160deg, #10b981 0%, #047857 100%); }
+    .buzz-cell.color-3 { background: linear-gradient(160deg, #3b82f6 0%, #1d4ed8 100%); }
+    .buzz-cell.color-4 { background: linear-gradient(160deg, #a855f7 0%, #7e22ce 100%); }
+
+    .buzz-cell.is-locked {
+      background: linear-gradient(160deg, #334155 0%, #1e293b 100%) !important;
+      border-color: rgba(148, 163, 184, 0.25);
+      color: #64748b;
+      box-shadow: none;
+      opacity: 0.55;
+    }
+
+    .buzz-cell.is-locked::after {
+      content: "✕";
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: clamp(18px, 4vw, 38px);
+      font-weight: 900;
+      color: rgba(244, 63, 94, 0.8);
+      pointer-events: none;
+    }
+
+    .buzz-cell.is-winner {
+      border-color: #fde047 !important;
+      border-width: 3px !important;
+      box-shadow: 0 0 24px rgba(250, 204, 21, 0.9), inset 0 0 14px rgba(255, 255, 255, 0.55) !important;
+      z-index: 3;
+      animation: winnerPulse 1.1s infinite ease-in-out;
+    }
+
+    @keyframes winnerPulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.03); }
+    }
+
+    .buzz-cell.is-runnerup {
+      border-color: #38bdf8;
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.65);
+      z-index: 2;
+    }
+
+    .cell-order-badge {
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      padding: 1px 6px;
+      border-radius: 6px;
+      font-size: 10px;
+      font-weight: 900;
+      background: rgba(15, 23, 42, 0.88);
+      color: var(--accent-sky);
+      border: 1px solid rgba(56, 189, 248, 0.5);
+      white-space: nowrap;
+    }
+
+    .buzz-cell.is-winner .cell-order-badge {
+      background: #fbbf24;
+      color: #0f172a;
+      border-color: #ffffff;
+    }
+
+    .cell-name {
+      font-weight: 900;
+      line-height: 1.15;
+      text-align: center;
+      width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+    }
+
+    .cell-score {
+      margin-top: 2px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.34);
+      font-weight: 800;
+      line-height: 1.2;
+      white-space: nowrap;
+    }
+
+    /* 人数別グリッドサイズ最適化 */
+    .grid-area.size-xl { padding: 14px; gap: 14px; }
+    .grid-area.size-xl .buzz-cell { border-radius: 22px; border-width: 4px; }
+    .grid-area.size-xl .cell-name { font-size: clamp(22px, 5.5vw, 44px); }
+    .grid-area.size-xl .cell-score { font-size: clamp(14px, 2.8vw, 22px); padding: 4px 12px; margin-top: 8px; }
+    .grid-area.size-xl .cell-order-badge { font-size: 13px; padding: 3px 10px; top: 8px; left: 8px; }
+
+    .grid-area.size-lg { padding: 10px; gap: 10px; }
+    .grid-area.size-lg .buzz-cell { border-radius: 16px; border-width: 3px; }
+    .grid-area.size-lg .cell-name { font-size: clamp(16px, 3.4vw, 26px); }
+    .grid-area.size-lg .cell-score { font-size: clamp(11px, 2vw, 15px); margin-top: 4px; }
+
+    .grid-area.size-md .cell-name { font-size: clamp(12px, 2.4vw, 18px); }
+    .grid-area.size-md .cell-score { font-size: clamp(10px, 1.6vw, 12px); }
+
+    .grid-area.size-sm { padding: 6px; gap: 5px; }
+    .grid-area.size-sm .buzz-cell { border-radius: 9px; border-width: 1.5px; box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45); }
+    .grid-area.size-sm .cell-name { font-size: clamp(11px, 2.1vw, 15px); }
+    .grid-area.size-sm .cell-score { font-size: clamp(9px, 1.3vw, 11px); padding: 0 5px; margin-top: 1px; }
+    .grid-area.size-sm .cell-order-badge { font-size: 9px; padding: 0 4px; top: 2px; left: 2px; }
+
+    /* 下部・司会者コントロールバー */
+    .host-footer {
+      flex: 0 0 auto;
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 8px;
+      padding: 8px 10px;
+      background: rgba(7, 11, 24, 0.94);
+      border-top: 1px solid var(--border);
+      z-index: 20;
+    }
+
+    .ctrl-btn {
+      padding: 11px 6px;
+      border-radius: 12px;
+      border: none;
+      font-weight: 900;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      transition: transform 0.08s ease, opacity 0.15s ease;
+    }
+
+    .ctrl-btn:active:not(:disabled) { transform: scale(0.95); }
+    .ctrl-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .ctrl-btn .c-main { font-size: 13px; }
+    .ctrl-btn .c-sub { font-size: 10px; opacity: 0.85; font-weight: 700; }
+
+    .ctrl-correct { background: linear-gradient(135deg, #34d399, #059669); color: #052e16; }
+    .ctrl-wrong   { background: linear-gradient(135deg, #fb7185, #e11d48); color: #ffffff; }
+    .ctrl-reset   { background: linear-gradient(135deg, #38bdf8, #0284c7); color: #070b18; }
+
+    /* =========================================
+       3. 参加者（プレイヤー）スマホ画面
+       ========================================= */
+    .player-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 16px 16px;
+      gap: 12px;
+      overflow: hidden;
+    }
+
+    .player-status-card {
+      width: 100%;
+      max-width: 420px;
+      padding: 12px 16px;
+      border-radius: 16px;
+      background: rgba(18, 26, 47, 0.9);
+      border: 1px solid var(--border);
+      text-align: center;
+    }
+
+    .player-status-main {
+      font-size: clamp(18px, 5vw, 24px);
+      font-weight: 900;
+      color: var(--accent-green);
+      margin-top: 2px;
+    }
+
+    .player-status-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+      font-weight: 700;
+    }
+
+    /* 巨大な立体早押しボタン */
+    .giant-buzz-wrap {
+      flex: 1 1 auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      min-height: 180px;
+    }
+
+    .giant-buzz-btn {
+      width: min(68vw, 280px);
+      height: min(68vw, 280px);
+      max-height: 38vh;
+      max-width: 38vh;
+      border-radius: 50%;
+      border: 8px solid rgba(255, 255, 255, 0.35);
+      background: radial-gradient(circle at 30% 25%, #ff5e6c 0%, #e11d48 55%, #881337 100%);
+      color: #ffffff;
+      font-size: clamp(26px, 7vw, 38px);
+      font-weight: 900;
+      letter-spacing: 0.06em;
+      cursor: pointer;
+      touch-action: manipulation;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      box-shadow:
+        0 14px 0 #5f0d26,
+        0 22px 40px rgba(225, 29, 72, 0.45),
+        inset 0 6px 14px rgba(255, 255, 255, 0.42);
+      transition: transform 0.06s ease, box-shadow 0.06s ease, background 0.15s ease;
+    }
+
+    .giant-buzz-btn:active:not(:disabled) {
+      transform: translateY(10px) scale(0.97);
+      box-shadow:
+        0 4px 0 #5f0d26,
+        0 8px 18px rgba(225, 29, 72, 0.4),
+        inset 0 4px 10px rgba(255, 255, 255, 0.3);
+    }
+
+    .giant-buzz-btn.is-winner {
+      background: radial-gradient(circle at 30% 25%, #fef08a 0%, #f59e0b 60%, #b45309 100%);
+      color: #0f172a;
+      border-color: #ffffff;
+      box-shadow: 0 0 40px rgba(251, 191, 36, 0.85), 0 8px 0 #78350f;
+    }
+
+    .giant-buzz-btn.is-pressed {
+      background: radial-gradient(circle at 30% 25%, #38bdf8 0%, #0284c7 65%, #075985 100%);
+      box-shadow: 0 6px 0 #0c4a6e;
+      transform: translateY(6px);
+    }
+
+    .giant-buzz-btn.is-locked {
+      background: linear-gradient(160deg, #334155 0%, #1e293b 100%);
+      color: #64748b;
+      border-color: rgba(148, 163, 184, 0.25);
+      box-shadow: none;
+      transform: translateY(8px);
+      cursor: not-allowed;
+    }
+
+    .giant-buzz-sub {
+      font-size: 13px;
+      font-weight: 800;
+      opacity: 0.9;
+    }
+
+    /* 参加者画面下部の着順リスト */
+    .player-queue-box {
+      width: 100%;
+      max-width: 420px;
+      max-height: 24vh;
+      background: rgba(18, 26, 47, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      overflow-y: auto;
+    }
+
+    .queue-box-title {
+      font-size: 11px;
+      font-weight: 900;
+      color: var(--text-muted);
+    }
+
+    .queue-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 10px;
+      border-radius: 10px;
+      background: #0c1224;
+      border: 1px solid var(--border);
+      font-size: 13px;
+      font-weight: 800;
+    }
+
+    .queue-row.is-first {
+      border-color: var(--accent-gold);
+      background: rgba(251, 191, 36, 0.14);
+      color: var(--accent-gold);
+    }
+
+    /* =========================================
+       共通モーダル（サウンド / ランキング / Firebase設定）
+       ========================================= */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+      background: rgba(5, 9, 20, 0.82);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+    }
+
+    .modal-backdrop.is-open { display: flex; }
+
+    .modal-card {
+      width: 100%;
+      max-width: 480px;
+      max-height: 88dvh;
+      display: flex;
+      flex-direction: column;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.9);
+    }
+
+    .modal-title { font-size: 15px; font-weight: 900; }
+
+    .modal-close {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text-main);
+      font-size: 16px;
+      font-weight: 900;
+      cursor: pointer;
+    }
+
+    .modal-body {
+      padding: 16px;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      flex: 1 1 auto;
+    }
+
+    .modal-foot {
+      padding: 12px 16px;
+      border-top: 1px solid var(--border);
+      background: rgba(7, 11, 24, 0.65);
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    .primary-btn {
+      padding: 10px 18px;
+      border-radius: 12px;
+      border: none;
+      background: linear-gradient(135deg, #fbbf24, #f59e0b);
+      color: #0f172a;
+      font-size: 13px;
+      font-weight: 900;
+      cursor: pointer;
+    }
+
+    .danger-btn {
+      padding: 9px 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(244, 63, 94, 0.5);
+      background: rgba(244, 63, 94, 0.16);
+      color: #fda4af;
+      font-size: 12px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .section-label {
+      font-size: 12px;
+      font-weight: 900;
+      color: var(--accent-gold);
+      margin-bottom: 8px;
+    }
+
+    .sound-list, .rank-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      margin-bottom: 16px;
+    }
+
+    .sound-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: #0c1224;
+      cursor: pointer;
+    }
+
+    .sound-item.is-selected {
+      border-color: var(--accent-gold);
+      background: rgba(251, 191, 36, 0.12);
+    }
+
+    .sound-name { font-size: 13px; font-weight: 800; }
+    .sound-desc { font-size: 11px; color: var(--text-muted); }
+
+    .preview-btn {
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--accent-gold);
+      font-size: 11px;
+      font-weight: 800;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .rank-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 12px;
+      background: #0c1224;
+      border: 1px solid var(--border);
+    }
+
+    .rank-badge {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 900;
+      background: var(--surface-2);
+      color: var(--text-muted);
+      flex-shrink: 0;
+    }
+
+    .rank-badge.top-1 { background: #fbbf24; color: #0f172a; }
+    .rank-badge.top-2 { background: #cbd5e1; color: #0f172a; }
+    .rank-badge.top-3 { background: #d97706; color: #ffffff; }
+
+    .rank-name {
+      flex: 1 1 auto;
+      font-size: 13px;
+      font-weight: 800;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .score-ctrl {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+
+    .mini-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text-main);
+      font-size: 15px;
+      font-weight: 900;
+      cursor: pointer;
+    }
+
+    .score-val {
+      min-width: 34px;
+      text-align: center;
+      font-size: 14px;
+      font-weight: 900;
+      color: var(--accent-gold);
+    }
+
+    /* トースト通知 */
+    .toast-wrap {
+      position: fixed;
+      top: 56px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 60;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      pointer-events: none;
+      width: 90%;
+      max-width: 360px;
+    }
+
+    .toast {
+      padding: 9px 14px;
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.96);
+      border: 1px solid var(--accent-sky);
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 800;
+      text-align: center;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+      opacity: 0;
+      transform: translateY(-6px);
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+
+    .toast.is-show { opacity: 1; transform: translateY(0); }
+  </style>
+</head>
+<body>
+
+  <!-- トースト通知 -->
+  <div id="toastWrap" class="toast-wrap"></div>
+
+  <!-- =========================================
+       画面1：ロビー画面
+       ========================================= -->
+  <section id="lobbyScreen" class="screen">
+    <header class="header">
+      <div class="brand">
+        <div class="brand-icon">⚡</div>
+        <div class="brand-text">
+          <div class="brand-title">リアルタイム早押しクイズ</div>
+          <div class="brand-sub">
+            <span id="connDot" class="conn-dot is-online"></span>
+            <span id="connText">WSS通信（EMQX）</span>
+          </div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="icon-btn js-open-server" title="接続サーバー設定">⚙️</button>
+        <button type="button" class="icon-btn js-open-sound" title="サウンド設定">🎵</button>
+        <button type="button" class="icon-btn js-toggle-mute" title="ミュート切替"><span class="js-mute-icon">🔊</span></button>
+      </div>
+    </header>
+
+    <div class="lobby-body">
+      <div class="lobby-hero">
+        <div class="p2p-badge">🌐 Firebase不要・MQTT over WSS（4G/5G対応）</div>
+        <h1>最大50人 リアルタイム早押し</h1>
+        <p>各自のスマホが早押しボタンに！司会者画面で全員の着順を一括管理</p>
+      </div>
+
+      <div class="lobby-cards">
+        <!-- 参加者として入る -->
+        <div class="lobby-card">
+          <div class="lobby-card-title">📱 参加者としてスマホで入る</div>
+          <div class="lobby-card-desc">司会者から共有された4桁のルームコードとニックネームを入力してください。</div>
+          <div class="input-group">
+            <input id="joinCodeInput" type="tel" inputmode="numeric" maxlength="4" class="text-input code-input" placeholder="0000" />
+            <input id="joinNameInput" type="text" maxlength="14" class="text-input" placeholder="ニックネーム（例：タロウ）" />
+          </div>
+          <button id="joinRoomBtn" type="button" class="cta-btn cta-player">🚀 ルームに参加する</button>
+        </div>
+
+        <!-- 司会者として部屋を作る -->
+        <div class="lobby-card">
+          <div class="lobby-card-title">🎤 司会者として部屋を作る</div>
+          <div class="lobby-card-desc">4桁のルームコードを発行し、最大50人の参加者をグリッド一覧でリアルタイム管理します。</div>
+          <button id="createRoomBtn" type="button" class="cta-btn cta-host">⚡ 新しいルームを作成</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =========================================
+       画面2：司会者（ホスト）画面
+       ========================================= -->
+  <section id="hostScreen" class="screen hidden">
+    <header class="header">
+      <div class="brand">
+        <div class="brand-icon">🎤</div>
+        <div class="brand-text">
+          <div class="brand-title">司会者ルーム <span id="hostRoomCode" style="color:var(--accent-gold); letter-spacing:0.12em;">----</span></div>
+          <div class="brand-sub">
+            <span class="conn-pill"><span id="hostConnDot" class="conn-dot"></span><span id="hostConnText">接続中</span></span>
+            <span><span id="hostPlayerCount">0</span> / 50人</span>
+          </div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="hostReconnectBtn" type="button" class="icon-btn accent-sky hidden" title="再接続">🔄</button>
+        <button id="copyCodeBtn" type="button" class="icon-btn accent-sky" title="ルームコードをコピー">📋 コピー</button>
+        <button type="button" class="icon-btn accent-gold js-open-rank" title="ランキング">🏆</button>
+        <button type="button" class="icon-btn js-open-server" title="接続サーバー設定">⚙️</button>
+        <button type="button" class="icon-btn js-open-sound" title="サウンド設定">🎵</button>
+        <button type="button" class="icon-btn js-toggle-mute" title="ミュート"><span class="js-mute-icon">🔊</span></button>
+        <button id="hostLeaveBtn" type="button" class="icon-btn accent-red" title="ロビーへ戻る">退出</button>
+      </div>
+    </header>
+
+    <!-- 上部リアルタイム着順バナー -->
+    <div class="host-banner">
+      <div class="banner-left">
+        <span id="hostRoundBadge" class="round-badge">第 1 問</span>
+        <span id="hostStatusText" class="banner-status">早押し受付中！</span>
+      </div>
+      <div id="hostQueueChips" class="banner-queue"></div>
+    </div>
+
+    <!-- 50人対応カラフルグリッド -->
+    <main id="hostGridArea" class="grid-area"></main>
+
+    <!-- 下部司会者コントロールバー -->
+    <footer class="host-footer">
+      <button id="hostCorrectBtn" type="button" class="ctrl-btn ctrl-correct" disabled>
+        <span class="c-main">⭕ 正解 (+1点)</span>
+        <span class="c-sub">加算して次の問題へ</span>
+      </button>
+      <button id="hostWrongBtn" type="button" class="ctrl-btn ctrl-wrong" disabled>
+        <span class="c-main">❌ 不正解</span>
+        <span class="c-sub">誤答ロック＆次点繰上げ</span>
+      </button>
+      <button id="hostResetBtn" type="button" class="ctrl-btn ctrl-reset">
+        <span class="c-main">🔄 次の問題</span>
+        <span class="c-sub">全ロック解除・リセット</span>
+      </button>
+    </footer>
+  </section>
+
+  <!-- =========================================
+       画面3：参加者（プレイヤー）スマホ画面
+       ========================================= -->
+  <section id="playerScreen" class="screen hidden">
+    <header class="header">
+      <div class="brand">
+        <div class="brand-icon">📱</div>
+        <div class="brand-text">
+          <div class="brand-title"><span id="playerMyName">プレイヤー</span></div>
+          <div class="brand-sub">
+            <span class="conn-pill"><span id="playerConnDot" class="conn-dot"></span><span id="playerConnText">接続中</span></span>
+            <span>部屋 <span id="playerRoomCode">----</span></span>
+            <span>・</span>
+            <span id="playerMyScore" style="color:var(--accent-gold);">0pt</span>
+          </div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="playerReconnectBtn" type="button" class="icon-btn accent-sky hidden" title="再接続">🔄 再接続</button>
+        <button type="button" class="icon-btn accent-gold js-open-rank" title="ランキング">🏆</button>
+        <button type="button" class="icon-btn js-open-server" title="接続サーバー設定">⚙️</button>
+        <button type="button" class="icon-btn js-open-sound" title="サウンド設定">🎵</button>
+        <button type="button" class="icon-btn js-toggle-mute" title="ミュート"><span class="js-mute-icon">🔊</span></button>
+        <button id="playerLeaveBtn" type="button" class="icon-btn accent-red" title="退出">退出</button>
+      </div>
+    </header>
+
+    <div class="player-body">
+      <!-- ステータス表示カード -->
+      <div class="player-status-card">
+        <div id="playerRoundText" class="player-status-sub">第 1 問</div>
+        <div id="playerStatusMain" class="player-status-main">早押し受付中！</div>
+      </div>
+
+      <!-- 中央の巨大早押しボタン -->
+      <div class="giant-buzz-wrap">
+        <button id="giantBuzzBtn" type="button" class="giant-buzz-btn">
+          <span id="giantBuzzLabel">押す！</span>
+          <span id="giantBuzzSub" class="giant-buzz-sub">TAP TO BUZZ</span>
+        </button>
+      </div>
+
+      <!-- リアルタイム着順リスト -->
+      <div class="player-queue-box">
+        <div class="queue-box-title">⚡ 現在の早押し着順</div>
+        <div id="playerQueueList"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =========================================
+       モーダル1：サウンド設定
+       ========================================= -->
+  <div id="soundModal" class="modal-backdrop">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="modal-title">🎵 サウンド設定（タップで選択＆試聴）</div>
+        <button type="button" class="modal-close" data-close="soundModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="section-label">🔴 早押し音（ボタンの音）</div>
+        <div id="buzzSoundList" class="sound-list"></div>
+
+        <div class="section-label">⭕ 正解の音</div>
+        <div id="correctSoundList" class="sound-list"></div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="primary-btn" data-close="soundModal">完了</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================
+       モーダル2：ランキング＆スコアボード
+       ========================================= -->
+  <div id="rankModal" class="modal-backdrop">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="modal-title">🏆 リアルタイムランキング</div>
+        <button type="button" class="modal-close" data-close="rankModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="rankList" class="rank-list"></div>
+      </div>
+      <div class="modal-foot" style="justify-content:space-between;">
+        <button id="resetAllScoresBtn" type="button" class="danger-btn hidden">全員のスコア初期化</button>
+        <button type="button" class="primary-btn" data-close="rankModal">閉じる</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================
+       モーダル3：接続サーバー設定（WSSブローカー）
+       ========================================= -->
+  <div id="serverModal" class="modal-backdrop">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="modal-title">⚙️ 接続サーバー設定（MQTT over WSS）</div>
+        <button type="button" class="modal-close" data-close="serverModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="section-label">🌐 使用する公開WSSブローカー</div>
+        <div id="serverList" class="sound-list"></div>
+        <div style="font-size:11px; color:var(--text-muted); line-height:1.5;">
+          ※ 司会者と参加者は同じサーバーを選択してください。<br>
+          ※ 最初のサーバーで接続タイムアウトした場合は、自動的に予備サーバーへ切り替わります。
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="primary-btn" data-close="serverModal">完了</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================
+       MQTT over WSS & アプリケーションロジック
+       ========================================= -->
+  <script>
+    (function () {
+      'use strict';
+
+      // ==========================================
+      // 1. 安全な localStorage ラッパー（iframe対策）
+      // ==========================================
+      const SOUND_KEY = 'wss_quiz_sound_v1';
+      const PLAYER_ID_KEY = 'wss_quiz_uid_v1';
+      const SERVER_KEY = 'wss_quiz_server_v1';
+
+      function safeLoad(key, fallback = null) {
+        try {
+          const raw = window.localStorage.getItem(key);
+          return raw ? JSON.parse(raw) : fallback;
+        } catch (e) {
+          return fallback;
+        }
+      }
+
+      function safeSave(key, value) {
+        try {
+          window.localStorage.setItem(key, JSON.stringify(value));
+        } catch (e) {}
+      }
+
+      function getOrCreateMyUid() {
+        let uid = safeLoad(PLAYER_ID_KEY);
+        if (!uid || typeof uid !== 'string') {
+          uid = 'u_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+          safeSave(PLAYER_ID_KEY, uid);
+        }
+        return uid;
+      }
+
+      const savedSound = safeLoad(SOUND_KEY, {}) || {};
+
+      // ==========================================
+      // 2. サウンド定義 & Web Audio API
+      // ==========================================
+      const BUZZ_SOUNDS = [
+        { id: 'pingpong', name: '定番ピンポン', desc: 'クリアな2音チャイム' },
+        { id: 'pikoon', name: 'ピコーン！', desc: 'ひらめき系の上昇音' },
+        { id: 'buzzer', name: 'ブザー', desc: '迫力あるクイズブザー' },
+        { id: 'retro8bit', name: 'レトロ8bit', desc: 'ゲーム風の軽快な音' },
+        { id: 'bell', name: 'カウンターベル', desc: '澄んだ高音のベル音' }
+      ];
+
+      const CORRECT_SOUNDS = [
+        { id: 'classic', name: '定番ピンポーン', desc: '王道の正解チャイム' },
+        { id: 'fanfare', name: 'ファンファーレ', desc: '華やかな和音ファンファーレ' },
+        { id: 'coin', name: 'レトロコイン', desc: '気持ちいいコイン獲得音' },
+        { id: 'sparkle', name: 'キラキラ', desc: '上昇アルペジオの正解音' },
+        { id: 'jingle', name: 'クリアジングル', desc: '明るい4音ジングル' }
+      ];
+
+      let audioCtx = null;
+
+      function ensureAudio() {
+        try {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          if (!Ctx) return;
+          if (!audioCtx) {
+            audioCtx = new Ctx();
+          }
+          if (audioCtx && audioCtx.state === 'suspended') {
+            audioCtx.resume().catch(() => {});
+          }
+        } catch (e) {}
+      }
+
+      function playTone({ type = 'sine', freq, endFreq, start = 0, dur = 0.2, vol = 0.28 }) {
+        if (!audioCtx) return;
+        const now = audioCtx.currentTime + start;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+        if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, now + dur);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(vol, now + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + dur + 0.02);
+      }
+
+      function playBuzzSound(soundId, force = false) {
+        if (state.isMuted && !force) return;
+        ensureAudio();
+        if (!audioCtx) return;
+        switch (soundId || state.buzzSound) {
+          case 'pikoon':
+            playTone({ type: 'sine', freq: 720, endFreq: 1850, start: 0, dur: 0.14, vol: 0.32 });
+            playTone({ type: 'triangle', freq: 1850, start: 0.12, dur: 0.22, vol: 0.22 });
+            break;
+          case 'buzzer':
+            playTone({ type: 'sawtooth', freq: 195, start: 0, dur: 0.35, vol: 0.22 });
+            playTone({ type: 'square', freq: 245, start: 0, dur: 0.35, vol: 0.14 });
+            break;
+          case 'retro8bit':
+            playTone({ type: 'square', freq: 523.25, start: 0, dur: 0.06, vol: 0.2 });
+            playTone({ type: 'square', freq: 783.99, start: 0.06, dur: 0.06, vol: 0.2 });
+            playTone({ type: 'square', freq: 1046.5, start: 0.12, dur: 0.14, vol: 0.2 });
+            break;
+          case 'bell':
+            playTone({ type: 'sine', freq: 2093, start: 0, dur: 0.65, vol: 0.28 });
+            playTone({ type: 'sine', freq: 4186, start: 0, dur: 0.45, vol: 0.14 });
+            break;
+          case 'pingpong':
+          default:
+            playTone({ type: 'triangle', freq: 1046.5, start: 0, dur: 0.12, vol: 0.34 });
+            playTone({ type: 'triangle', freq: 1318.5, start: 0.09, dur: 0.36, vol: 0.32 });
+            break;
+        }
+      }
+
+      function playCorrectSound(soundId, force = false) {
+        if (state.isMuted && !force) return;
+        ensureAudio();
+        if (!audioCtx) return;
+        switch (soundId || state.correctSound) {
+          case 'fanfare':
+            [
+              { freq: 523.25, start: 0, dur: 0.12 },
+              { freq: 659.25, start: 0.1, dur: 0.12 },
+              { freq: 783.99, start: 0.2, dur: 0.12 },
+              { freq: 1046.5, start: 0.3, dur: 0.45 },
+              { freq: 659.25, start: 0.3, dur: 0.45 }
+            ].forEach(n => playTone({ type: 'triangle', ...n, vol: 0.22 }));
+            break;
+          case 'coin':
+            playTone({ type: 'square', freq: 987.77, start: 0, dur: 0.08, vol: 0.2 });
+            playTone({ type: 'square', freq: 1318.51, start: 0.08, dur: 0.36, vol: 0.2 });
+            break;
+          case 'sparkle':
+            [1046.5, 1318.51, 1567.98, 2093.0, 2637.02].forEach((freq, i) => {
+              playTone({ type: 'sine', freq, start: i * 0.065, dur: 0.32, vol: 0.22 });
+            });
+            break;
+          case 'jingle':
+            [
+              { freq: 587.33, start: 0, dur: 0.14 },
+              { freq: 739.99, start: 0.12, dur: 0.14 },
+              { freq: 880.0, start: 0.24, dur: 0.14 },
+              { freq: 1174.66, start: 0.36, dur: 0.48 }
+            ].forEach(n => playTone({ type: 'sine', ...n, vol: 0.28 }));
+            break;
+          case 'classic':
+          default:
+            [
+              { freq: 880, start: 0, dur: 0.13 },
+              { freq: 1174.66, start: 0.12, dur: 0.2 },
+              { freq: 880, start: 0.3, dur: 0.13 },
+              { freq: 1174.66, start: 0.42, dur: 0.38 }
+            ].forEach(n => playTone({ type: 'sine', ...n, vol: 0.28 }));
+            break;
+        }
+      }
+
+      function playWrongSound() {
+        if (state.isMuted) return;
+        ensureAudio();
+        if (!audioCtx) return;
+        [0, 0.18].forEach(offset => playTone({ type: 'sawtooth', freq: 145, start: offset, dur: 0.16, vol: 0.24 }));
+      }
+
+      // ==========================================
+      // 3. アプリケーション状態 & MQTT over WSS 管理
+      // ==========================================
+      const TOPIC_PREFIX = 'quiz-buzzer-wss-v1';
+      const BROKERS = [
+        {
+          id: 'emqx',
+          name: 'サーバー1：EMQX（デフォルト）',
+          url: 'wss://broker.emqx.io:8084/mqtt',
+          desc: 'wss://broker.emqx.io:8084/mqtt（安定・高速）'
+        },
+        {
+          id: 'hivemq',
+          name: 'サーバー2：HiveMQ（予備）',
+          url: 'wss://broker.hivemq.com:8884/mqtt',
+          desc: 'wss://broker.hivemq.com:8884/mqtt（自動フォールバック先）'
+        }
+      ];
+
+      const myUid = getOrCreateMyUid();
+      const savedServerId = safeLoad(SERVER_KEY);
+
+      let mqttClient = null;
+      let connectTimeoutTimer = null;
+      let fallbackTried = false;
+
+      const state = {
+        role: null, // 'host' | 'player' | null
+        roomCode: null,
+        myName: '',
+        round: 1,
+        players: [], // { uid, name, score, locked, buzzedAtMs, joinedAtMs, isDummy }
+        connStatus: 'idle', // 'idle' | 'connecting' | 'online' | 'error'
+        connDetail: '',
+        brokerId: BROKERS.some(b => b.id === savedServerId) ? savedServerId : 'emqx',
+        lastEventId: null,
+        isMuted: Boolean(savedSound.isMuted),
+        buzzSound: savedSound.buzzSound || 'pingpong',
+        correctSound: savedSound.correctSound || 'classic',
+        resetScoresArmed: false
+      };
+
+      // ==========================================
+      // 4. DOM 要素参照 & ユーティリティ
+      // ==========================================
+      const el = {
+        toastWrap: document.getElementById('toastWrap'),
+        lobbyScreen: document.getElementById('lobbyScreen'),
+        hostScreen: document.getElementById('hostScreen'),
+        playerScreen: document.getElementById('playerScreen'),
+        connDot: document.getElementById('connDot'),
+        connText: document.getElementById('connText'),
+
+        joinCodeInput: document.getElementById('joinCodeInput'),
+        joinNameInput: document.getElementById('joinNameInput'),
+        joinRoomBtn: document.getElementById('joinRoomBtn'),
+        createRoomBtn: document.getElementById('createRoomBtn'),
+
+        hostRoomCode: document.getElementById('hostRoomCode'),
+        hostConnDot: document.getElementById('hostConnDot'),
+        hostConnText: document.getElementById('hostConnText'),
+        hostReconnectBtn: document.getElementById('hostReconnectBtn'),
+        hostPlayerCount: document.getElementById('hostPlayerCount'),
+        copyCodeBtn: document.getElementById('copyCodeBtn'),
+        hostLeaveBtn: document.getElementById('hostLeaveBtn'),
+        hostRoundBadge: document.getElementById('hostRoundBadge'),
+        hostStatusText: document.getElementById('hostStatusText'),
+        hostQueueChips: document.getElementById('hostQueueChips'),
+        hostGridArea: document.getElementById('hostGridArea'),
+        hostCorrectBtn: document.getElementById('hostCorrectBtn'),
+        hostWrongBtn: document.getElementById('hostWrongBtn'),
+        hostResetBtn: document.getElementById('hostResetBtn'),
+
+        playerMyName: document.getElementById('playerMyName'),
+        playerRoomCode: document.getElementById('playerRoomCode'),
+        playerMyScore: document.getElementById('playerMyScore'),
+        playerConnDot: document.getElementById('playerConnDot'),
+        playerConnText: document.getElementById('playerConnText'),
+        playerReconnectBtn: document.getElementById('playerReconnectBtn'),
+        playerLeaveBtn: document.getElementById('playerLeaveBtn'),
+        playerRoundText: document.getElementById('playerRoundText'),
+        playerStatusMain: document.getElementById('playerStatusMain'),
+        giantBuzzBtn: document.getElementById('giantBuzzBtn'),
+        giantBuzzLabel: document.getElementById('giantBuzzLabel'),
+        giantBuzzSub: document.getElementById('giantBuzzSub'),
+        playerQueueList: document.getElementById('playerQueueList'),
+
+        soundModal: document.getElementById('soundModal'),
+        buzzSoundList: document.getElementById('buzzSoundList'),
+        correctSoundList: document.getElementById('correctSoundList'),
+        rankModal: document.getElementById('rankModal'),
+        rankList: document.getElementById('rankList'),
+        resetAllScoresBtn: document.getElementById('resetAllScoresBtn'),
+        serverModal: document.getElementById('serverModal'),
+        serverList: document.getElementById('serverList')
+      };
+
+      function getCurrentBroker() {
+        return BROKERS.find(b => b.id === state.brokerId) || BROKERS[0];
+      }
+
+      function getActionTopic(code) {
+        return `${TOPIC_PREFIX}/${code}/action`;
+      }
+
+      function getStateTopic(code) {
+        return `${TOPIC_PREFIX}/${code}/state`;
+      }
+
+      function showToast(msg) {
+        const div = document.createElement('div');
+        div.className = 'toast';
+        div.textContent = msg;
+        el.toastWrap.appendChild(div);
+        requestAnimationFrame(() => div.classList.add('is-show'));
+        setTimeout(() => {
+          div.classList.remove('is-show');
+          setTimeout(() => div.remove(), 220);
+        }, 2200);
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      }
+
+      function switchScreen(name) {
+        el.lobbyScreen.classList.toggle('hidden', name !== 'lobby');
+        el.hostScreen.classList.toggle('hidden', name !== 'host');
+        el.playerScreen.classList.toggle('hidden', name !== 'player');
+      }
+
+      function updateConnUI(status, text) {
+        state.connStatus = status;
+        state.connDetail = text;
+        const dotCls = 'conn-dot' + (status === 'online' ? ' is-online' : status === 'error' ? ' is-error' : '');
+
+        if (el.hostConnDot) el.hostConnDot.className = dotCls;
+        if (el.hostConnText) el.hostConnText.textContent = text;
+        if (el.hostReconnectBtn) el.hostReconnectBtn.classList.toggle('hidden', status === 'online');
+
+        if (el.playerConnDot) el.playerConnDot.className = dotCls;
+        if (el.playerConnText) el.playerConnText.textContent = text;
+        if (el.playerReconnectBtn) el.playerReconnectBtn.classList.toggle('hidden', status === 'online');
+
+        const broker = getCurrentBroker();
+        if (el.connText) el.connText.textContent = `WSS通信（${broker.id === 'emqx' ? 'EMQX' : 'HiveMQ'}）`;
+
+        if (state.role === 'player') renderPlayerScreen();
+      }
+
+      function getActiveBuzzQueue() {
+        return state.players
+          .filter(p => !p.locked && p.buzzedAtMs !== null)
+          .sort((a, b) => a.buzzedAtMs - b.buzzedAtMs);
+      }
+
+      // ==========================================
+      // 5. MQTT over WSS 接続管理（自動フォールバック対応）
+      // ==========================================
+      function cleanupMqtt() {
+        if (connectTimeoutTimer) {
+          clearTimeout(connectTimeoutTimer);
+          connectTimeoutTimer = null;
+        }
+        if (mqttClient) {
+          try {
+            mqttClient.removeAllListeners();
+            mqttClient.end(true);
+          } catch (e) {}
+          mqttClient = null;
+        }
+      }
+
+      function connectMqtt(isFallback = false) {
+        if (typeof mqtt === 'undefined') {
+          updateConnUI('error', 'MQTT読込失敗');
+          showToast('MQTTライブラリの読み込みに失敗しました');
+          return;
+        }
+        if (!state.roomCode || !state.role) return;
+
+        cleanupMqtt();
+        if (!isFallback) fallbackTried = false;
+
+        const broker = getCurrentBroker();
+        const clientId = 'qb_' + state.role + '_' + Math.random().toString(16).slice(2, 10);
+        updateConnUI('connecting', isFallback ? '予備サーバー接続中...' : '接続試行中...');
+
+        try {
+          mqttClient = mqtt.connect(broker.url, {
+            clientId,
+            clean: true,
+            connectTimeout: 6000,
+            reconnectPeriod: 3000,
+            keepalive: 30
+          });
+        } catch (err) {
+          handleConnectFailure('初期化エラー');
+          return;
+        }
+
+        // 接続タイムアウト監視（6.5秒で予備サーバーへ自動フォールバック）
+        connectTimeoutTimer = setTimeout(() => {
+          if (state.connStatus !== 'online') {
+            handleConnectFailure('タイムアウト');
+          }
+        }, 6500);
+
+        mqttClient.on('connect', () => {
+          if (connectTimeoutTimer) {
+            clearTimeout(connectTimeoutTimer);
+            connectTimeoutTimer = null;
+          }
+          updateConnUI('online', `接続中 (${broker.id === 'emqx' ? 'EMQX' : 'HiveMQ'})`);
+
+          if (state.role === 'host') {
+            mqttClient.subscribe(getActionTopic(state.roomCode), { qos: 0 }, (err) => {
+              if (!err) {
+                broadcastState(null);
+              }
+            });
+          } else if (state.role === 'player') {
+            mqttClient.subscribe(getStateTopic(state.roomCode), { qos: 0 }, (err) => {
+              if (!err) {
+                sendPlayerAction('join');
+              }
+            });
+          }
+        });
+
+        mqttClient.on('message', (topic, message) => {
+          let msg = null;
+          try {
+            msg = JSON.parse(message.toString());
+          } catch (e) {
+            return;
+          }
+          if (!msg || typeof msg !== 'object') return;
+
+          if (state.role === 'host' && topic === getActionTopic(state.roomCode)) {
+            handleHostIncomingAction(msg);
+          } else if (state.role === 'player' && topic === getStateTopic(state.roomCode)) {
+            handlePlayerIncomingState(msg);
+          }
+        });
+
+        mqttClient.on('reconnect', () => {
+          updateConnUI('connecting', '再接続中...');
+        });
+
+        mqttClient.on('offline', () => {
+          updateConnUI('error', 'オフライン');
+        });
+
+        mqttClient.on('close', () => {
+          if (state.role && state.connStatus === 'online') {
+            updateConnUI('error', '切断');
+          }
+        });
+
+        mqttClient.on('error', (err) => {
+          const msg = err && err.message ? err.message.slice(0, 20) : '接続エラー';
+          if (state.connStatus !== 'online') {
+            handleConnectFailure(msg);
+          } else {
+            updateConnUI('error', msg);
+          }
+        });
+      }
+
+      function handleConnectFailure(reason) {
+        if (!fallbackTried) {
+          fallbackTried = true;
+          const nextBroker = BROKERS.find(b => b.id !== state.brokerId) || BROKERS[0];
+          state.brokerId = nextBroker.id;
+          safeSave(SERVER_KEY, state.brokerId);
+          showToast(`接続失敗(${reason})。予備サーバーへ切替えます`);
+          connectMqtt(true);
+        } else {
+          updateConnUI('error', `未接続(${reason})`);
+          showToast('サーバー接続に失敗しました。「再接続」か⚙️をお試しください');
+        }
+      }
+
+      // ==========================================
+      // 6. ホスト（審判）ロジック
+      // ==========================================
+      function broadcastState(eventType = null) {
+        if (state.role !== 'host' || !state.roomCode) return;
+        const eventId = eventType ? (Date.now() + '_' + Math.random().toString(36).slice(2, 6)) : state.lastEventId;
+        state.lastEventId = eventId;
+
+        const payload = {
+          type: 'state',
+          round: state.round,
+          players: state.players,
+          eventType,
+          eventId,
+          hostTs: Date.now()
+        };
+
+        if (mqttClient && mqttClient.connected) {
+          try {
+            mqttClient.publish(getStateTopic(state.roomCode), JSON.stringify(payload), { qos: 0, retain: false });
+          } catch (e) {}
+        }
+        renderActiveScreen();
+      }
+
+      function handleHostIncomingAction(msg) {
+        const uid = String(msg.uid || '');
+        if (!uid) return;
+
+        if (msg.type === 'join' || msg.type === 'ping') {
+          const name = String(msg.name || 'ゲスト').trim().slice(0, 14) || 'ゲスト';
+          let existing = state.players.find(p => p.uid === uid);
+
+          if (existing) {
+            existing.name = name;
+          } else {
+            if (state.players.length >= 50) return;
+            state.players.push({
+              uid,
+              name,
+              score: 0,
+              locked: false,
+              buzzedAtMs: null,
+              joinedAtMs: Date.now(),
+              isDummy: false
+            });
+          }
+          broadcastState(null);
+        } else if (msg.type === 'buzz') {
+          hostHandleBuzz(uid);
+        }
+      }
+
+      function hostHandleBuzz(uid) {
+        const p = state.players.find(x => x.uid === uid);
+        if (!p || p.locked || p.buzzedAtMs !== null) return;
+
+        // 司会者端末の現在時刻で着順を厳密に確定
+        p.buzzedAtMs = Date.now();
+        const queue = getActiveBuzzQueue();
+        if (queue.length > 0 && queue[0].uid === uid) {
+          playBuzzSound();
+          broadcastState('buzzed');
+        } else {
+          broadcastState(null);
+        }
+      }
+
+      function createRoom() {
+        ensureAudio();
+        const code = String(Math.floor(1000 + Math.random() * 9000));
+        state.role = 'host';
+        state.roomCode = code;
+        state.round = 1;
+        state.players = [];
+        state.lastEventId = null;
+
+        el.hostRoomCode.textContent = code;
+        switchScreen('host');
+        renderHostScreen();
+        connectMqtt(false);
+        showToast('ルーム ' + code + ' を作成しました！');
+      }
+
+      // ==========================================
+      // 7. 参加者（クライアント）ロジック＆自動再接続
+      // ==========================================
+      function sendPlayerAction(type) {
+        if (!mqttClient || !mqttClient.connected || !state.roomCode) return false;
+        const payload = {
+          type,
+          uid: myUid,
+          name: state.myName,
+          ts: Date.now()
+        };
+        try {
+          mqttClient.publish(getActionTopic(state.roomCode), JSON.stringify(payload), { qos: 0, retain: false });
+          return true;
+        } catch (e) {
+          return false;
+        }
+      }
+
+      function handlePlayerIncomingState(msg) {
+        state.round = msg.round || 1;
+        state.players = Array.isArray(msg.players) ? msg.players : [];
+
+        if (msg.eventType && msg.eventId && msg.eventId !== state.lastEventId) {
+          state.lastEventId = msg.eventId;
+          if (msg.eventType === 'buzzed') playBuzzSound();
+          else if (msg.eventType === 'correct') playCorrectSound();
+          else if (msg.eventType === 'wrong') playWrongSound();
+        }
+        renderActiveScreen();
+      }
+
+      function joinRoom() {
+        ensureAudio();
+        const code = el.joinCodeInput.value.trim();
+        const name = el.joinNameInput.value.trim() || 'ゲスト';
+        if (!/^\d{4}$/.test(code)) {
+          return showToast('4桁のルームコードを入力してください');
+        }
+
+        state.role = 'player';
+        state.roomCode = code;
+        state.myName = name.slice(0, 14);
+        state.players = [];
+        state.lastEventId = null;
+
+        el.playerRoomCode.textContent = code;
+        el.playerMyName.textContent = state.myName;
+        switchScreen('player');
+        renderPlayerScreen();
+        connectMqtt(false);
+      }
+
+      function leaveRoom() {
+        cleanupMqtt();
+        state.role = null;
+        state.roomCode = null;
+        state.players = [];
+        state.lastEventId = null;
+        switchScreen('lobby');
+        updateConnUI('idle', '');
+      }
+
+      // スマホのスリープ復帰時に自動再接続＆状態同期
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && state.role && state.roomCode) {
+          if (!mqttClient || !mqttClient.connected) {
+            connectMqtt(false);
+          } else if (state.role === 'player') {
+            sendPlayerAction('join');
+          }
+        }
+      });
+
+      // ==========================================
+      // 8. 早押し＆司会者コントロール操作
+      // ==========================================
+      function sendBuzzFromPlayer() {
+        if (!mqttClient || !mqttClient.connected) {
+          showToast('未接続です。「再接続」を押してください');
+          return;
+        }
+        ensureAudio();
+        sendPlayerAction('buzz');
+      }
+
+      function hostJudgeCorrect() {
+        const queue = getActiveBuzzQueue();
+        if (queue.length === 0) return;
+        const winner = queue[0];
+        winner.score += 1;
+        state.players.forEach(p => { p.locked = false; p.buzzedAtMs = null; });
+        state.round += 1;
+        playCorrectSound();
+        broadcastState('correct');
+        showToast('⭕ 正解！ ' + winner.name + ' +1点');
+      }
+
+      function hostJudgeWrong() {
+        const queue = getActiveBuzzQueue();
+        if (queue.length === 0) return;
+        const loser = queue[0];
+        loser.locked = true;
+        loser.buzzedAtMs = null;
+        playWrongSound();
+        broadcastState('wrong');
+        showToast('❌ 不正解… ' + loser.name + ' は誤答ロック');
+      }
+
+      function hostResetRound() {
+        state.players.forEach(p => { p.locked = false; p.buzzedAtMs = null; });
+        state.round += 1;
+        broadcastState('reset');
+        showToast('次の問題へ（全ロック解除）');
+      }
+
+      function addDummyPlayers(count = 4) {
+        const currentLen = state.players.length;
+        const toAdd = Math.min(count, 50 - currentLen);
+        if (toAdd <= 0) return showToast('最大50人です');
+
+        for (let i = 1; i <= toAdd; i++) {
+          const idx = currentLen + i;
+          state.players.push({
+            uid: 'dummy_' + Date.now() + '_' + idx,
+            name: 'テスト' + idx,
+            score: 0,
+            locked: false,
+            buzzedAtMs: null,
+            joinedAtMs: Date.now() + i,
+            isDummy: true
+          });
+        }
+        broadcastState(null);
+        showToast('テスト用プレイヤーを' + toAdd + '人追加しました（パネルタップで代理早押し可）');
+      }
+
+      // ==========================================
+      // 9. 画面レンダリング
+      // ==========================================
+      function computeGridLayout(count) {
+        const w = el.hostGridArea.clientWidth || window.innerWidth;
+        const h = el.hostGridArea.clientHeight || (window.innerHeight - 160);
+        const isLandscape = w >= h;
+        if (count <= 1) return { cols: 1, rows: 1 };
+        if (count === 2) return isLandscape ? { cols: 2, rows: 1 } : { cols: 1, rows: 2 };
+        if (count <= 4) return { cols: 2, rows: 2 };
+        if (count === 50) return isLandscape ? { cols: 10, rows: 5 } : { cols: 5, rows: 10 };
+
+        let bestCols = 1;
+        let bestScore = Infinity;
+        for (let cols = 1; cols <= count; cols++) {
+          const rows = Math.ceil(count / cols);
+          const ratio = Math.max((w / cols) / (h / rows), (h / rows) / (w / cols));
+          const score = ratio + (cols * rows - count) * 0.25;
+          if (score < bestScore) { bestScore = score; bestCols = cols; }
+        }
+        return { cols: bestCols, rows: Math.ceil(count / bestCols) };
+      }
+
+      function renderHostScreen() {
+        const count = state.players.length;
+        const queue = getActiveBuzzQueue();
+        const firstTime = queue.length > 0 ? queue[0].buzzedAtMs : null;
+
+        el.hostPlayerCount.textContent = String(count);
+        el.hostRoundBadge.textContent = '第 ' + state.round + ' 問';
+
+        if (queue.length > 0) {
+          el.hostStatusText.textContent = '👑 解答権：' + queue[0].name;
+          el.hostStatusText.style.color = 'var(--accent-gold)';
+          el.hostCorrectBtn.disabled = false;
+          el.hostWrongBtn.disabled = false;
+        } else {
+          el.hostStatusText.textContent = count > 0 ? '早押し受付中！' : '参加者の入室待ち...';
+          el.hostStatusText.style.color = 'var(--accent-green)';
+          el.hostCorrectBtn.disabled = true;
+          el.hostWrongBtn.disabled = true;
+        }
+
+        el.hostQueueChips.innerHTML = queue.slice(0, 5).map((p, idx) => {
+          const diff = idx === 0 ? '' : ' +' + ((p.buzzedAtMs - firstTime) / 1000).toFixed(2) + 's';
+          return '<span class="queue-chip' + (idx === 0 ? ' is-first' : '') + '">' + (idx + 1) + '位 ' + escapeHtml(p.name) + diff + '</span>';
+        }).join('');
+
+        if (count === 0) {
+          el.hostGridArea.style.gridTemplateColumns = '1fr';
+          el.hostGridArea.style.gridTemplateRows = '1fr';
+          el.hostGridArea.innerHTML =
+            '<div class="empty-waiting">' +
+              '<div style="font-size:13px; color:var(--text-muted); font-weight:800;">参加者のスマホで以下のルームコードを入力してください</div>' +
+              '<div class="empty-code">' + escapeHtml(state.roomCode) + '</div>' +
+              '<button type="button" id="addDummyBtn" class="primary-btn" style="margin-top:6px;">🧪 テスト用に4人追加して試す</button>' +
+            '</div>';
+          const dummyBtn = document.getElementById('addDummyBtn');
+          if (dummyBtn) dummyBtn.addEventListener('click', () => addDummyPlayers(4));
+          return;
+        }
+
+        const layout = computeGridLayout(count);
+        el.hostGridArea.style.gridTemplateColumns = 'repeat(' + layout.cols + ', minmax(0, 1fr))';
+        el.hostGridArea.style.gridTemplateRows = 'repeat(' + layout.rows + ', minmax(0, 1fr))';
+        el.hostGridArea.classList.remove('size-xl', 'size-lg', 'size-md', 'size-sm');
+        if (count <= 4) el.hostGridArea.classList.add('size-xl');
+        else if (count <= 12) el.hostGridArea.classList.add('size-lg');
+        else if (count <= 30) el.hostGridArea.classList.add('size-md');
+        else el.hostGridArea.classList.add('size-sm');
+
+        const rankMap = new Map();
+        queue.forEach((p, idx) => {
+          const diffSec = idx === 0 ? '' : ' +' + ((p.buzzedAtMs - firstTime) / 1000).toFixed(2) + 's';
+          rankMap.set(p.uid, { rank: idx + 1, label: (idx + 1) + '位' + diffSec });
+        });
+
+        const frag = document.createDocumentFragment();
+        state.players.forEach((p, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.dataset.uid = p.uid;
+          const colorIdx = count <= 10 ? (idx % 5) : (Math.floor(idx / 10) % 5);
+          const orderInfo = rankMap.get(p.uid);
+
+          btn.className = 'buzz-cell color-' + colorIdx +
+            (p.locked ? ' is-locked' : '') +
+            (orderInfo && orderInfo.rank === 1 ? ' is-winner' : '') +
+            (orderInfo && orderInfo.rank > 1 ? ' is-runnerup' : '');
+
+          if (orderInfo) {
+            const badge = document.createElement('span');
+            badge.className = 'cell-order-badge';
+            badge.textContent = orderInfo.label;
+            btn.appendChild(badge);
+          }
+
+          const nameEl = document.createElement('span');
+          nameEl.className = 'cell-name';
+          nameEl.textContent = p.name;
+
+          const scoreEl = document.createElement('span');
+          scoreEl.className = 'cell-score';
+          scoreEl.textContent = p.score + 'pt';
+
+          btn.appendChild(nameEl);
+          btn.appendChild(scoreEl);
+          frag.appendChild(btn);
+        });
+
+        el.hostGridArea.innerHTML = '';
+        el.hostGridArea.appendChild(frag);
+      }
+
+      function renderPlayerScreen() {
+        const me = state.players.find(p => p.uid === myUid);
+        const queue = getActiveBuzzQueue();
+        const firstTime = queue.length > 0 ? queue[0].buzzedAtMs : null;
+        const myRankIdx = queue.findIndex(p => p.uid === myUid);
+
+        el.playerMyScore.textContent = (me ? me.score : 0) + 'pt';
+        el.playerRoundText.textContent = '第 ' + state.round + ' 問';
+        el.giantBuzzBtn.classList.remove('is-winner', 'is-pressed', 'is-locked');
+
+        if (state.connStatus !== 'online') {
+          el.giantBuzzBtn.classList.add('is-locked');
+          el.giantBuzzBtn.disabled = true;
+          el.giantBuzzLabel.textContent = '未接続';
+          el.giantBuzzSub.textContent = state.connDetail || '接続中...';
+          el.playerStatusMain.textContent = 'サーバーへ接続中...';
+          el.playerStatusMain.style.color = 'var(--text-muted)';
+        } else if (me && me.locked) {
+          el.giantBuzzBtn.classList.add('is-locked');
+          el.giantBuzzBtn.disabled = true;
+          el.giantBuzzLabel.textContent = '✕ ロック中';
+          el.giantBuzzSub.textContent = '次の問題まで待機';
+          el.playerStatusMain.textContent = '誤答ロック中';
+          el.playerStatusMain.style.color = 'var(--accent-red)';
+        } else if (myRankIdx === 0) {
+          el.giantBuzzBtn.classList.add('is-winner');
+          el.giantBuzzBtn.disabled = true;
+          el.giantBuzzLabel.textContent = '👑 1位！';
+          el.giantBuzzSub.textContent = '解答してください';
+          el.playerStatusMain.textContent = '1位！解答権獲得！';
+          el.playerStatusMain.style.color = 'var(--accent-gold)';
+        } else if (myRankIdx > 0) {
+          const diff = ((queue[myRankIdx].buzzedAtMs - firstTime) / 1000).toFixed(2);
+          el.giantBuzzBtn.classList.add('is-pressed');
+          el.giantBuzzBtn.disabled = true;
+          el.giantBuzzLabel.textContent = (myRankIdx + 1) + '位';
+          el.giantBuzzSub.textContent = '+' + diff + '秒';
+          el.playerStatusMain.textContent = (myRankIdx + 1) + '位 (+' + diff + '秒)';
+          el.playerStatusMain.style.color = 'var(--accent-sky)';
+        } else {
+          el.giantBuzzBtn.disabled = false;
+          el.giantBuzzLabel.textContent = '押す！';
+          el.giantBuzzSub.textContent = 'TAP TO BUZZ';
+          el.playerStatusMain.textContent = queue.length > 0 ? '解答権：' + queue[0].name : '早押し受付中！';
+          el.playerStatusMain.style.color = queue.length > 0 ? 'var(--accent-gold)' : 'var(--accent-green)';
+        }
+
+        if (queue.length === 0) {
+          el.playerQueueList.innerHTML = '<div style="font-size:12px; color:var(--text-muted); text-align:center; padding:8px;">まだ誰も押していません</div>';
+        } else {
+          el.playerQueueList.innerHTML = queue.map((p, idx) => {
+            const diff = idx === 0 ? '解答権' : '+' + ((p.buzzedAtMs - firstTime) / 1000).toFixed(2) + '秒';
+            return '<div class="queue-row' + (idx === 0 ? ' is-first' : '') + '">' +
+              '<span>' + (idx + 1) + '位 ' + escapeHtml(p.name) + '</span>' +
+              '<span>' + diff + '</span>' +
+            '</div>';
+          }).join('');
+        }
+      }
+
+      function renderActiveScreen() {
+        if (state.role === 'host') renderHostScreen();
+        else if (state.role === 'player') renderPlayerScreen();
+        if (el.rankModal.classList.contains('is-open')) renderRankModal();
+      }
+
+      // ==========================================
+      // 10. モーダル（サウンド / ランキング / サーバー）
+      // ==========================================
+      function openModal(id) { document.getElementById(id)?.classList.add('is-open'); }
+      function closeModal(id) { document.getElementById(id)?.classList.remove('is-open'); }
+
+      function updateMuteUI() {
+        document.querySelectorAll('.js-mute-icon').forEach(s => s.textContent = state.isMuted ? '🔇' : '🔊');
+        document.querySelectorAll('.js-toggle-mute').forEach(b => b.classList.toggle('is-muted', state.isMuted));
+      }
+
+      function renderSoundModal() {
+        el.buzzSoundList.innerHTML = BUZZ_SOUNDS.map(s => {
+          const sel = state.buzzSound === s.id;
+          return '<div class="sound-item' + (sel ? ' is-selected' : '') + '" data-stype="buzz" data-sid="' + s.id + '">' +
+            '<div><div class="sound-name">' + (sel ? '● ' : '○ ') + escapeHtml(s.name) + '</div><div class="sound-desc">' + escapeHtml(s.desc) + '</div></div>' +
+            '<button type="button" class="preview-btn" data-ptype="buzz" data-pid="' + s.id + '">▶ 試聴</button>' +
+          '</div>';
+        }).join('');
+
+        el.correctSoundList.innerHTML = CORRECT_SOUNDS.map(s => {
+          const sel = state.correctSound === s.id;
+          return '<div class="sound-item' + (sel ? ' is-selected' : '') + '" data-stype="correct" data-sid="' + s.id + '">' +
+            '<div><div class="sound-name">' + (sel ? '● ' : '○ ') + escapeHtml(s.name) + '</div><div class="sound-desc">' + escapeHtml(s.desc) + '</div></div>' +
+            '<button type="button" class="preview-btn" data-ptype="correct" data-pid="' + s.id + '">▶ 試聴</button>' +
+          '</div>';
+        }).join('');
+      }
+
+      function renderRankModal() {
+        const sorted = state.players.slice().sort((a, b) => b.score - a.score || a.joinedAtMs - b.joinedAtMs);
+        const isHost = state.role === 'host';
+        el.resetAllScoresBtn.classList.toggle('hidden', !isHost);
+        state.resetScoresArmed = false;
+        el.resetAllScoresBtn.textContent = '全員のスコア初期化';
+
+        if (sorted.length === 0) {
+          el.rankList.innerHTML = '<div style="text-align:center; color:var(--text-muted); padding:20px; font-size:13px;">参加者がまだいません</div>';
+          return;
+        }
+
+        el.rankList.innerHTML = sorted.map((p, i) => {
+          const rank = i + 1;
+          const cls = rank === 1 ? ' top-1' : rank === 2 ? ' top-2' : rank === 3 ? ' top-3' : '';
+          const ctrlHtml = isHost
+            ? '<div class="score-ctrl">' +
+                '<button type="button" class="mini-btn" data-delta="-1" data-ruid="' + p.uid + '">−</button>' +
+                '<span class="score-val">' + p.score + '</span>' +
+                '<button type="button" class="mini-btn" data-delta="1" data-ruid="' + p.uid + '">＋</button>' +
+              '</div>'
+            : '<span class="score-val">' + p.score + 'pt</span>';
+
+          return '<div class="rank-row">' +
+            '<span class="rank-badge' + cls + '">' + rank + '</span>' +
+            '<span class="rank-name">' + escapeHtml(p.name) + '</span>' +
+            ctrlHtml +
+          '</div>';
+        }).join('');
+      }
+
+      function renderServerModal() {
+        el.serverList.innerHTML = BROKERS.map(b => {
+          const sel = state.brokerId === b.id;
+          return '<div class="sound-item' + (sel ? ' is-selected' : '') + '" data-broker="' + b.id + '">' +
+            '<div><div class="sound-name">' + (sel ? '● ' : '○ ') + escapeHtml(b.name) + '</div><div class="sound-desc">' + escapeHtml(b.desc) + '</div></div>' +
+          '</div>';
+        }).join('');
+      }
+
+      // ==========================================
+      // 11. イベントリスナー登録
+      // ==========================================
+      document.addEventListener('pointerdown', ensureAudio, { once: true });
+
+      el.createRoomBtn.addEventListener('click', createRoom);
+      el.joinRoomBtn.addEventListener('click', joinRoom);
+      el.hostLeaveBtn.addEventListener('click', leaveRoom);
+      el.playerLeaveBtn.addEventListener('click', leaveRoom);
+
+      el.hostReconnectBtn.addEventListener('click', () => {
+        showToast('再接続を試行中...');
+        connectMqtt(false);
+      });
+      el.playerReconnectBtn.addEventListener('click', () => {
+        showToast('再接続を試行中...');
+        connectMqtt(false);
+      });
+
+      el.copyCodeBtn.addEventListener('click', () => {
+        if (!state.roomCode) return;
+        const ta = document.createElement('textarea');
+        ta.value = state.roomCode;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast('ルームコード「' + state.roomCode + '」をコピーしました');
+        } catch (e) {
+          showToast('コード：' + state.roomCode);
+        }
+        ta.remove();
+      });
+
+      el.hostCorrectBtn.addEventListener('click', hostJudgeCorrect);
+      el.hostWrongBtn.addEventListener('click', hostJudgeWrong);
+      el.hostResetBtn.addEventListener('click', hostResetRound);
+
+      el.hostGridArea.addEventListener('pointerdown', (e) => {
+        const btn = e.target.closest('.buzz-cell');
+        if (!btn) return;
+        e.preventDefault();
+        hostHandleBuzz(btn.dataset.uid);
+      });
+
+      el.giantBuzzBtn.addEventListener('pointerdown', (e) => {
+        if (el.giantBuzzBtn.disabled) return;
+        e.preventDefault();
+        sendBuzzFromPlayer();
+      });
+
+      document.querySelectorAll('.js-open-sound').forEach(btn => {
+        btn.addEventListener('click', () => {
+          ensureAudio();
+          renderSoundModal();
+          openModal('soundModal');
+        });
+      });
+
+      document.querySelectorAll('.js-open-server').forEach(btn => {
+        btn.addEventListener('click', () => {
+          renderServerModal();
+          openModal('serverModal');
+        });
+      });
+
+      document.querySelectorAll('.js-open-rank').forEach(btn => {
+        btn.addEventListener('click', () => {
+          renderRankModal();
+          openModal('rankModal');
+        });
+      });
+
+      document.querySelectorAll('.js-toggle-mute').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.isMuted = !state.isMuted;
+          safeSave(SOUND_KEY, { isMuted: state.isMuted, buzzSound: state.buzzSound, correctSound: state.correctSound });
+          updateMuteUI();
+          showToast(state.isMuted ? '🔇 ミュートにしました' : '🔊 効果音をオンにしました');
+        });
+      });
+
+      document.querySelectorAll('[data-close]').forEach(btn => {
+        btn.addEventListener('click', () => closeModal(btn.dataset.close));
+      });
+      [el.rankModal, el.serverModal].forEach(bg => {
+        bg.addEventListener('click', (e) => { if (e.target === bg) closeModal(bg.id); });
+      });
+
+      el.soundModal.addEventListener('click', (e) => {
+        if (e.target === el.soundModal) {
+          closeModal('soundModal');
+          return;
+        }
+        const previewBtn = e.target.closest('[data-ptype]');
+        if (previewBtn) {
+          e.stopPropagation();
+          const ptype = previewBtn.dataset.ptype;
+          const pid = previewBtn.dataset.pid;
+          if (ptype === 'buzz') playBuzzSound(pid, true);
+          else if (ptype === 'correct') playCorrectSound(pid, true);
+          return;
+        }
+        const item = e.target.closest('[data-stype]');
+        if (item) {
+          const stype = item.dataset.stype;
+          const sid = item.dataset.sid;
+          if (stype === 'buzz') {
+            state.buzzSound = sid;
+            playBuzzSound(sid, true);
+          } else if (stype === 'correct') {
+            state.correctSound = sid;
+            playCorrectSound(sid, true);
+          }
+          safeSave(SOUND_KEY, {
+            isMuted: state.isMuted,
+            buzzSound: state.buzzSound,
+            correctSound: state.correctSound
+          });
+          renderSoundModal();
+        }
+      });
+
+      el.serverList.addEventListener('click', (e) => {
+        const item = e.target.closest('[data-broker]');
+        if (!item) return;
+        const nextId = item.dataset.broker;
+        if (state.brokerId === nextId) return;
+        state.brokerId = nextId;
+        safeSave(SERVER_KEY, nextId);
+        renderServerModal();
+        const b = getCurrentBroker();
+        showToast(b.name + ' に切り替えました');
+        if (state.role && state.roomCode) {
+          connectMqtt(false);
+        } else {
+          updateConnUI('idle', '');
+        }
+      });
+
+      el.rankList.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-ruid]');
+        if (!btn || state.role !== 'host') return;
+        const p = state.players.find(x => x.uid === btn.dataset.ruid);
+        if (!p) return;
+        p.score = Math.max(0, p.score + parseInt(btn.dataset.delta, 10));
+        broadcastState(null);
+      });
+
+      el.resetAllScoresBtn.addEventListener('click', () => {
+        if (state.role !== 'host') return;
+        if (!state.resetScoresArmed) {
+          state.resetScoresArmed = true;
+          el.resetAllScoresBtn.textContent = '本当に全員0点にする？';
+          return;
+        }
+        state.players.forEach(p => { p.score = 0; p.locked = false; p.buzzedAtMs = null; });
+        state.round = 1;
+        state.resetScoresArmed = false;
+        el.resetAllScoresBtn.textContent = '全員のスコア初期化';
+        broadcastState(null);
+        showToast('全員のスコアを初期化しました');
+      });
+
+      window.addEventListener('resize', () => {
+        if (state.role === 'host') renderHostScreen();
+      });
+
+      // URLパラメータ ?room=XXXX があれば部屋コード欄に自動入力
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const roomParam = params.get('room');
+        if (roomParam && /^\d{4}$/.test(roomParam)) {
+          el.joinCodeInput.value = roomParam;
+        }
+      } catch (e) {}
+
+      updateMuteUI();
+      updateConnUI('idle', '');
+    })();
+  </script>
+</body>
+</html>
